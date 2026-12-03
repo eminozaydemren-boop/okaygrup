@@ -116,6 +116,13 @@
     var isPhone = /^tel:/i.test(href);
     var isWhatsApp = /^https:\/\/wa\.me\/905384843479(?:[/?#]|$)/i.test(href);
     if (!isPhone && !isWhatsApp) return;
+    var eventName = isPhone ? 'phone_link_clicked' : (link.getAttribute('data-ozay-contact') === 'whatsapp_quote' ? 'whatsapp_quote_opened' : 'whatsapp_link_clicked');
+    // Teklif bağlantısı, analitik etiketi geç yüklense bile tarayıcıda açılabilmeli.
+    if (link.closest('[data-ozay-native-contact]')) {
+      window.ozayTrack(eventName, {});
+      return;
+    }
+
     // Navigasyon olay gönderiminin hemen ardından sayfayı kapatmasın.
     event.preventDefault();
     var destination = link.href;
@@ -125,7 +132,6 @@
       resumed = true;
       window.location.assign(destination);
     };
-    var eventName = isPhone ? 'phone_link_clicked' : (link.getAttribute('data-ozay-contact') === 'whatsapp_quote' ? 'whatsapp_quote_opened' : 'whatsapp_link_clicked');
     var sent = window.ozayTrack(eventName, {}, resumeNavigation);
     if (!sent) resumeNavigation();
   }, true);

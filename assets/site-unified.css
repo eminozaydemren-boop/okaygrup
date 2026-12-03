@@ -19,3 +19,15 @@ html{scroll-padding-top:110px}body.home-page,body.full-page,body.service-page{ma
 
 /* Approved brand emblem; scoped to existing footer brand link. */
 .site-footer-brand{display:inline-flex;align-items:center;gap:10px}.site-footer-brand img{display:block;width:48px;height:48px;object-fit:contain;flex:none}
+
+/* Bu iki hizmet sayfasında genişliği padding dahil hesapla. */
+.cesme-service .site-wrap,
+.cesme-service .ozay-analytics-box,
+.cesme-service .service-content .btn,
+.cesme-service .service-content .site-offer {
+  box-sizing: border-box;
+}
+.cesme-service .service-content .site-offer {
+  max-width: 100%;
+  white-space: normal;
+}
