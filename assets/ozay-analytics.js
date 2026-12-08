@@ -19,14 +19,25 @@
     // Serbest metin, müşteri adı, telefon numarası ve proje adresi GA4'e aktarılmaz.
     if (data.service) safe.service = String(data.service).slice(0, 60);
     if (data.form_type) safe.form_type = String(data.form_type).slice(0, 24);
+    var fallbackTimer = null;
     try {
       if (typeof eventCallback === 'function') {
-        safe.event_callback = eventCallback;
+        // A blocked or not-yet-loaded Google tag must never trap a contact click.
+        var completed = false;
+        var finish = function () {
+          if (completed) return;
+          completed = true;
+          if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
+          eventCallback();
+        };
+        safe.event_callback = finish;
         safe.event_timeout = 500;
+        fallbackTimer = window.setTimeout(finish, 650);
       }
       window.gtag('event', eventName, safe);
       return true;
     } catch (error) {
+      if (fallbackTimer !== null) window.clearTimeout(fallbackTimer);
       return false;
     }
   };
