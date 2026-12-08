@@ -113,7 +113,7 @@
     box.appendChild(actions);
     document.body.appendChild(box);
     var toggle = makeButton('Çerez tercihleri', function () { box.hidden = false; }, 'ozay-analytics-toggle');
-    toggle.setAttribute('aria-label', 'Analitik çerez tercihlerini yeniden aç');
+    toggle.setAttribute('aria-label', 'Çerez tercihleri – yeniden aç');
     document.body.appendChild(toggle);
     box.hidden = consent !== 'unset';
   }
