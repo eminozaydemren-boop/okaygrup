@@ -1,0 +1,84 @@
+name: One-time live SEO verification
+on:
+  push:
+    branches:
+      - audit/live-verification-20261208
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Independent DNS and live HTTP verification
+        shell: bash
+        run: |
+          set -eu
+          git init -q /tmp/ozay-audit
+          cd /tmp/ozay-audit
+          git fetch --depth 1 https://github.com/eminozaydemren-boop/okaygrup.git 7e602a349b5fe1f0699e90c691f7f5371905585a
+          git checkout -q --detach FETCH_HEAD
+          python3 - <<'PY'
+          import socket, subprocess, pathlib, urllib.request, urllib.parse, hashlib, concurrent.futures, xml.etree.ElementTree as ET, json
+          base = 'https://ozaysistem.com/'
+          for host in ['ozaysistem.com','www.ozaysistem.com']:
+              try:
+                  print('DNS', host, sorted(set(x[4][0] for x in socket.getaddrinfo(host,443,type=socket.SOCK_STREAM))))
+              except Exception as e:
+                  print('DNS_FAIL',host,str(e))
+          for host in ['ozaysistem.com','www.ozaysistem.com']:
+              for record in ['A','AAAA','CNAME']:
+                  subprocess.run(['dig','+time=3','+tries=1','+short',host,record],check=False)
+          def fetch(url):
+              req=urllib.request.Request(url,headers={'User-Agent':'OzaySiteVerification/1.0','Accept-Encoding':'identity','Cache-Control':'no-cache'})
+              with urllib.request.urlopen(req,timeout=12) as r:
+                  return r.status,r.geturl(),r.read(),{k:r.headers.get(k) for k in ['Age','Cache-Control','ETag','Last-Modified','Server','X-Cache']}
+          root=ET.parse('sitemap.xml').getroot()
+          urls=[x.text for x in root.findall('.//{*}loc')]
+          def check(url):
+              p=urllib.parse.urlparse(url).path.lstrip('/') or 'index.html'
+              expected=pathlib.Path(p).read_bytes()
+              try:
+                  status,final,data,h=fetch(url)
+                  exact=(data==expected)
+                  if not exact:
+                      _,_,fresh,_=fetch(url+'?ozay_audit=20261208')
+                      bypass=(fresh==expected)
+                  else:
+                      bypass=True
+                  print('PAGE',json.dumps({'url':url,'status':status,'final':final,'match':exact,'no_cache_match':bypass,'headers':h},ensure_ascii=False))
+                  return exact
+              except Exception as e:
+                  print('PAGE_FAIL',url,str(e))
+                  return False
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
+              results=list(pool.map(check,urls))
+          print('SUMMARY',sum(results),len(results))
+          for p in ['sitemap.xml','robots.txt','assets/ozay-analytics.js','assets/site-unified.js']:
+              try:
+                  status,final,data,h=fetch(base+p+('?v=20261208-contact-v2' if p.endswith('.js') else ''))
+                  print('ASSET',p,status,data==pathlib.Path(p).read_bytes(),h)
+              except Exception as e:
+                  print('ASSET_FAIL',p,str(e))
+          for u in ['http://ozaysistem.com/','https://www.ozaysistem.com/']:
+              try:
+                  status,final,_,_=fetch(u)
+                  print('REDIRECT',u,status,final)
+              except Exception as e:
+                  print('REDIRECT_FAIL',u,str(e))
+          PY
+      - name: Mobile PageSpeed public API
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import urllib.request, urllib.parse, json
+          for url in ['https://ozaysistem.com/','https://ozaysistem.com/aliaga-elektrikci.html']:
+              try:
+                  q=urllib.parse.urlencode({'url':url,'strategy':'mobile','category':'performance'})
+                  with urllib.request.urlopen('https://www.googleapis.com/pagespeedonline/v5/runPagespeed?'+q,timeout=40) as r:
+                      d=json.load(r)
+                  l=d['lighthouseResult']
+                  print('PSI',url,l['categories']['performance']['score'],{k:l['audits'][k]['displayValue'] for k in ['largest-contentful-paint','cumulative-layout-shift','total-blocking-time']})
+              except Exception as e:
+                  print('PSI_FAIL',url,str(e))
+          PY
