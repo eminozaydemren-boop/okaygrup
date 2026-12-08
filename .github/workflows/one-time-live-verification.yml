@@ -1,4 +1,4 @@
-name: One-time accessibility and analytics diagnostics
+name: One-time public search suggestion research
 on:
   push:
     branches:
@@ -6,59 +6,63 @@ on:
 permissions:
   contents: read
 jobs:
-  diagnostics:
+  suggestions:
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 4
     steps:
-      - name: Inspect exact Lighthouse nodes
+      - name: Read public Turkish autocomplete and search features
         shell: bash
         run: |
-          set -eu
-          mkdir -p /tmp/ozay-detail && cd /tmp/ozay-detail
-          npm install --no-audit --no-fund lighthouse playwright-core
-          export CHROME_PATH="$(command -v google-chrome || command -v chromium)"
-          for page in index aliaga-elektrikci yenifoca-otomatik-sulama; do
-            url="https://ozaysistem.com/${page}.html"
-            if [ "$page" = index ]; then url=https://ozaysistem.com/; fi
-            ./node_modules/.bin/lighthouse "$url" --quiet --chrome-flags="--headless --no-sandbox" --only-categories=performance,accessibility,seo --output=json --output-path="/tmp/ozay-detail/$page.json"
-            python3 - "$page" <<'PY'
-          import sys,json
-          p=sys.argv[1]; l=json.load(open('/tmp/ozay-detail/'+p+'.json'))
-          for k in ['color-contrast','label-content-name-mismatch','largest-contentful-paint','lcp-discovery-insight','lcp-breakdown-insight','network-dependency-tree-insight']:
-              a=l['audits'].get(k,{})
-              items=a.get('details',{}).get('items',[])
-              print('DIAGNOSTIC',p,k,json.dumps({'score':a.get('score'),'value':a.get('displayValue'),'items':items},ensure_ascii=False)[:12000])
+          python3 - <<'PY'
+          import urllib.request, urllib.parse, urllib.error, json, time, re, html
+          from html.parser import HTMLParser
+          seeds=['izmir güvenlik kamerası','izmir kamera montajı','güvenlik kamerası kaç','güvenlik kamerası internet','4 kameralı güvenlik sistemi','izmir otomatik sulama','bahçe sulama sistemleri','otomatik sulama sistemi fiyat','otomatik sulama arıza','sulama sistemi nasıl','izmir elektrikçi','elektrikçi fiyatları','sigorta neden','prizden elektrik','elektrik tesisatı yenileme','foça elektrikçi','aliağa kamera','çeşme otomatik sulama']
+          def get(u):
+              req=urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0','Accept-Language':'tr-TR,tr;q=0.9'})
+              with urllib.request.urlopen(req,timeout=8) as r: return r.read().decode('utf-8','replace')
+          ok=0
+          for q in seeds:
+              try:
+                  u='https://suggestqueries.google.com/complete/search?'+urllib.parse.urlencode({'client':'firefox','hl':'tr','gl':'tr','q':q})
+                  raw=get(u)
+                  d=json.loads(raw)
+                  if not isinstance(d,list) or not isinstance(d[1],list): raise ValueError('unexpected shape')
+                  print('SUGGEST',json.dumps({'seed':q,'suggestions':d[1]},ensure_ascii=False))
+                  ok+=1
+              except urllib.error.HTTPError as e:
+                  print('SUGGEST_FAIL',q,e.code)
+                  if e.code in (403,429): break
+              except Exception as e:
+                  print('SUGGEST_FAIL',q,str(e))
+              time.sleep(0.8)
+          print('SUGGEST_SUMMARY',ok,len(seeds))
+          class Parser(HTMLParser):
+              def __init__(self):
+                  super().__init__();self.questions=[];self.related=[];self.heading=[];self.capture=None;self.buf=[]
+              def handle_starttag(self,tag,attrs):
+                  a=dict(attrs)
+                  if a.get('data-q'): self.questions.append(a['data-q'])
+                  if a.get('data-initq'): self.questions.append(a['data-initq'])
+                  if tag=='a' and a.get('href','').startswith('/search?') and 'q=' in a.get('href',''):
+                      self.capture=a['href']; self.buf=[]
+              def handle_data(self,d):
+                  if self.capture:self.buf.append(d)
+              def handle_endtag(self,tag):
+                  if tag=='a' and self.capture:
+                      q=urllib.parse.parse_qs(urllib.parse.urlparse(self.capture).query).get('q',[''])[0]
+                      t=' '.join(' '.join(self.buf).split())
+                      if t and q and t.casefold()==q.casefold(): self.related.append(q)
+                      self.capture=None
+          for q in ['izmir güvenlik kamerası','otomatik sulama sistemi','izmir elektrikçi']:
+              try:
+                  raw=get('https://www.google.com/search?'+urllib.parse.urlencode({'q':q,'hl':'tr','gl':'tr','pws':'0'}))
+                  if re.search(r'captcha|unusual traffic|/sorry/index|before you continue to google',raw,re.I):
+                      print('SERP_BLOCKED',q);break
+                  p=Parser();p.feed(raw)
+                  print('SERP_FEATURE_CANDIDATES',json.dumps({'seed':q,'question_attributes':list(dict.fromkeys(p.questions))[:20],'matching_search_links':list(dict.fromkeys(p.related))[:20],'has_related_heading':bool(re.search(r'ilgili aramalar|related searches',raw,re.I)),'has_questions_heading':bool(re.search(r'diğer kullanıcılar|people also ask|diğer sorular',raw,re.I))},ensure_ascii=False))
+              except urllib.error.HTTPError as e:
+                  print('SERP_FAIL',q,e.code)
+                  if e.code in (403,429): break
+              except Exception as e:print('SERP_FAIL',q,str(e))
+              time.sleep(1)
           PY
-          done
-      - name: Inspect GA4 request queue without transmitting test events
-        shell: bash
-        run: |
-          set -eu
-          cd /tmp/ozay-detail
-          export CHROME_PATH="$(command -v google-chrome || command -v chromium)"
-          cat > test.cjs <<'JS'
-          const {chromium}=require('playwright-core');
-          (async()=>{
-            const browser=await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true,args:['--no-sandbox']});
-            const context=await browser.newContext();
-            const events=[];
-            await context.route(/google-analytics\.com|analytics\.google\.com/,async r=>{
-              const req=r.request(),u=new URL(req.url());
-              const q=u.searchParams.get('en');if(q)events.push(q);
-              for(const line of (req.postData()||'').split('\n')){const n=new URLSearchParams(line).get('en');if(n)events.push(n);}
-              await r.fulfill({status:204,headers:{'access-control-allow-origin':'*','access-control-allow-methods':'GET,POST,OPTIONS','access-control-allow-headers':'*'},body:''});
-            });
-            await context.addInitScript(()=>{if(location.hostname==='ozaysistem.com')localStorage.setItem('ozay_analytics_consent_v1','granted')});
-            const page=await context.newPage();
-            page.on('requestfailed',r=>{if(/google-analytics|googletagmanager/.test(r.url()))console.log('TAG_REQUEST_FAIL',new URL(r.url()).hostname,r.failure()?.errorText)});
-            await page.goto('https://ozaysistem.com/aliaga-elektrikci.html',{waitUntil:'load'});
-            await page.waitForFunction(()=>typeof window.ozayTrack==='function');
-            try{await page.waitForFunction(()=>!!window.google_tag_manager,{timeout:15000})}catch(e){console.log('TAG_LOAD_TIMEOUT')}
-            const result=await page.evaluate(()=>['phone_link_clicked','whatsapp_link_clicked','whatsapp_quote_opened'].map(n=>[n,window.ozayTrack(n,{service:'Kamera',form_type:'quick'})]));
-            await page.waitForTimeout(12000);
-            const queue=await page.evaluate(()=>Array.from(window.dataLayer||[]).filter(x=>x[0]==='event').map(x=>x[1]));
-            console.log('GA4_DIAGNOSTICS',JSON.stringify({result,queue,intercepted:[...new Set(events)]}));
-            await browser.close();
-          })().catch(e=>{console.error('GA4_DIAGNOSTICS_FAIL',String(e));process.exitCode=1});
-          JS
-          node test.cjs
