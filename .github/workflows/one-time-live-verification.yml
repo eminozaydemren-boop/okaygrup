@@ -1,4 +1,4 @@
-name: One-time public search suggestion research
+name: One-time calculator browser acceptance
 on:
   push:
     branches:
@@ -6,63 +6,66 @@ on:
 permissions:
   contents: read
 jobs:
-  suggestions:
+  test:
     runs-on: ubuntu-latest
-    timeout-minutes: 4
+    timeout-minutes: 5
     steps:
-      - name: Read public Turkish autocomplete and search features
+      - name: Test candidate source in Chromium
         shell: bash
         run: |
-          python3 - <<'PY'
-          import urllib.request, urllib.parse, urllib.error, json, time, re, html
-          from html.parser import HTMLParser
-          seeds=['izmir güvenlik kamerası','izmir kamera montajı','güvenlik kamerası kaç','güvenlik kamerası internet','4 kameralı güvenlik sistemi','izmir otomatik sulama','bahçe sulama sistemleri','otomatik sulama sistemi fiyat','otomatik sulama arıza','sulama sistemi nasıl','izmir elektrikçi','elektrikçi fiyatları','sigorta neden','prizden elektrik','elektrik tesisatı yenileme','foça elektrikçi','aliağa kamera','çeşme otomatik sulama']
-          def get(u):
-              req=urllib.request.Request(u,headers={'User-Agent':'Mozilla/5.0','Accept-Language':'tr-TR,tr;q=0.9'})
-              with urllib.request.urlopen(req,timeout=8) as r: return r.read().decode('utf-8','replace')
-          ok=0
-          for q in seeds:
-              try:
-                  u='https://suggestqueries.google.com/complete/search?'+urllib.parse.urlencode({'client':'firefox','hl':'tr','gl':'tr','q':q})
-                  raw=get(u)
-                  d=json.loads(raw)
-                  if not isinstance(d,list) or not isinstance(d[1],list): raise ValueError('unexpected shape')
-                  print('SUGGEST',json.dumps({'seed':q,'suggestions':d[1]},ensure_ascii=False))
-                  ok+=1
-              except urllib.error.HTTPError as e:
-                  print('SUGGEST_FAIL',q,e.code)
-                  if e.code in (403,429): break
-              except Exception as e:
-                  print('SUGGEST_FAIL',q,str(e))
-              time.sleep(0.8)
-          print('SUGGEST_SUMMARY',ok,len(seeds))
-          class Parser(HTMLParser):
-              def __init__(self):
-                  super().__init__();self.questions=[];self.related=[];self.heading=[];self.capture=None;self.buf=[]
-              def handle_starttag(self,tag,attrs):
-                  a=dict(attrs)
-                  if a.get('data-q'): self.questions.append(a['data-q'])
-                  if a.get('data-initq'): self.questions.append(a['data-initq'])
-                  if tag=='a' and a.get('href','').startswith('/search?') and 'q=' in a.get('href',''):
-                      self.capture=a['href']; self.buf=[]
-              def handle_data(self,d):
-                  if self.capture:self.buf.append(d)
-              def handle_endtag(self,tag):
-                  if tag=='a' and self.capture:
-                      q=urllib.parse.parse_qs(urllib.parse.urlparse(self.capture).query).get('q',[''])[0]
-                      t=' '.join(' '.join(self.buf).split())
-                      if t and q and t.casefold()==q.casefold(): self.related.append(q)
-                      self.capture=None
-          for q in ['izmir güvenlik kamerası','otomatik sulama sistemi','izmir elektrikçi']:
-              try:
-                  raw=get('https://www.google.com/search?'+urllib.parse.urlencode({'q':q,'hl':'tr','gl':'tr','pws':'0'}))
-                  if re.search(r'captcha|unusual traffic|/sorry/index|before you continue to google',raw,re.I):
-                      print('SERP_BLOCKED',q);break
-                  p=Parser();p.feed(raw)
-                  print('SERP_FEATURE_CANDIDATES',json.dumps({'seed':q,'question_attributes':list(dict.fromkeys(p.questions))[:20],'matching_search_links':list(dict.fromkeys(p.related))[:20],'has_related_heading':bool(re.search(r'ilgili aramalar|related searches',raw,re.I)),'has_questions_heading':bool(re.search(r'diğer kullanıcılar|people also ask|diğer sorular',raw,re.I))},ensure_ascii=False))
-              except urllib.error.HTTPError as e:
-                  print('SERP_FAIL',q,e.code)
-                  if e.code in (403,429): break
-              except Exception as e:print('SERP_FAIL',q,str(e))
-              time.sleep(1)
-          PY
+          set -eu
+          git init -q /tmp/ozay-site
+          cd /tmp/ozay-site
+          git fetch --depth 1 https://github.com/eminozaydemren-boop/okaygrup.git cfa661c1abe39bd693af7dfb18898c77ca5247dd
+          git checkout -q --detach FETCH_HEAD
+          python3 -m http.server 8765 --bind 127.0.0.1 >/tmp/ozay-server.log 2>&1 &
+          mkdir -p /tmp/ozay-test
+          cd /tmp/ozay-test
+          npm install --no-audit --no-fund playwright-core
+          export CHROME_PATH="$(command -v google-chrome || command -v chromium)"
+          cat > test.cjs <<'JS'
+          const {chromium}=require('playwright-core');
+          const assert=require('node:assert/strict');
+          (async()=>{
+            const b=await chromium.launch({executablePath:process.env.CHROME_PATH,headless:true,args:['--no-sandbox']});
+            const ctx=await b.newContext({viewport:{width:390,height:844},isMobile:true,hasTouch:true});
+            const base='http://127.0.0.1:8765';
+            const intercepted=[];
+            await ctx.route('https://wa.me/**',r=>{intercepted.push(r.request().url());return r.fulfill({status:200,contentType:'text/plain',body:'Test only: no message sent'});});
+            await ctx.route(/googletagmanager\.com|google-analytics\.com/,r=>r.abort());
+            await ctx.addInitScript(()=>localStorage.setItem('ozay_analytics_consent_v1','denied'));
+            const p=await ctx.newPage();
+            const cases=[
+              ['foca-kamera-alarm-sistemleri.html','kamera-hesaplayici',{},'3,24 TB','Kamera ve Alarm'],
+              ['yenifoca-otomatik-sulama.html','sulama-hesaplayici',{},'en az 2 ayrı','Otomatik Sulama'],
+              ['elektrik-taahhut.html','elektrik-hesaplayici',{linye:3,sorti:4,linyeRate:2000,sortiRate:1500},'12.000 TL','Elektrik Tesisatı']
+            ];
+            for(const [path,id,values,expected,service] of cases){
+              await p.goto(base+'/'+path,{waitUntil:'load'});
+              const box=p.locator('#'+id);await box.scrollIntoViewIfNeeded();
+              const run=box.locator('[data-calc-run]'),send=box.locator('[data-calc-send]'),result=box.locator('[data-calc-result]');
+              assert(await run.isEnabled());assert(await send.isDisabled());
+              if(Object.keys(values).some(k=>k.endsWith('Rate')))await box.locator('summary').click();
+              for(const [key,v] of Object.entries(values))await box.locator('[data-key="'+key+'"]').fill(String(v));
+              await run.click();
+              assert((await result.innerText()).includes(expected),await result.innerText());
+              assert(await send.isEnabled());
+              const layout=await p.evaluate(()=>({width:innerWidth,scroll:document.documentElement.scrollWidth}));
+              assert(layout.scroll<=layout.width+2,JSON.stringify(layout));
+              const key=Object.keys(values)[0]|| (id==='kamera-hesaplayici'?'count':'area');
+              const field=box.locator('[data-key="'+key+'"]');const before=await field.inputValue();
+              await field.fill('');assert(await send.isDisabled());await run.click();assert(await send.isDisabled());
+              await field.fill(before);await run.click();assert(await send.isEnabled());
+              await send.click();await p.waitForURL('https://wa.me/**',{timeout:5000});
+              const u=new URL(intercepted.at(-1));assert.equal(u.pathname,'/905384843479');assert(u.searchParams.get('text').includes(service));assert(u.searchParams.get('text').includes(expected));
+              console.log('CALCULATOR_PASS',id,expected,JSON.stringify(layout),'invalid input, stale result, WhatsApp intercepted');
+            }
+            await p.goto(base+'/',{waitUntil:'load'});
+            const links=await p.locator('#teklif-hesaplayicilari a').count();assert.equal(links,3);
+            for(const [path,id] of cases)assert.equal(await p.locator('#teklif-hesaplayicilari a[href="/'+path+'#'+id+'"]').count(),1);
+            console.log('HOME_LINKS_PASS',links);
+            console.log('ACCEPTANCE_PASS',cases.length,'WhatsApp requests intercepted',intercepted.length);
+            await b.close();
+          })().catch(e=>{console.error('ACCEPTANCE_FAIL',e);process.exitCode=1});
+          JS
+          node test.cjs
