@@ -12,13 +12,17 @@ jobs:
   audit:
     if: github.event.repository.private == false
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0
+      - name: Test sitemap update logic
+        run: python3 .github/test_update_sitemap.py
       - name: Update sitemap dates for changed pages
         if: github.event_name == 'push'
+        env:
+          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
         run: python3 .github/update_sitemap.py
       - name: Commit sitemap date changes
         if: github.event_name == 'push'
@@ -31,4 +35,10 @@ jobs:
           git push
       - run: python3 .github/seo.py
       - if: github.event_name != 'pull_request'
-        run: python3 .github/seo.py --live
+        name: Verify live deployment and SEO
+        run: |
+          for attempt in 1 2 3 4; do
+            if python3 .github/seo.py --live; then exit 0; fi
+            if [ "$attempt" -lt 4 ]; then sleep 30; fi
+          done
+          exit 1
