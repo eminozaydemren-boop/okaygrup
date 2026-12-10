@@ -8,6 +8,7 @@ from urllib.robotparser import RobotFileParser
 from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 import sys
+import json
 
 base = 'https://ozaysistem.com/'
 live = '--live' in sys.argv
@@ -31,11 +32,26 @@ class Page(HTMLParser):
         super().__init__()
         self.ids, self.links, self.canon = set(), [], []
         self.path = path
+        self.in_head = False
+        self.titles, self.h1s, self.descriptions = [], [], []
+        self.active_text, self.text_parts = None, []
+        self.json_parts = None
         self.feed(read(path))
         self.close()
         check(self.canon == [base + path], 'canonical ' + path + str(self.canon))
+        check(len(self.titles) == 1 and all(self.titles), 'missing or multiple title ' + path)
+        check(len(self.h1s) == 1 and all(self.h1s), 'missing or multiple H1 ' + path)
+        check(len(self.descriptions) == 1 and all(self.descriptions), 'missing or multiple description ' + path)
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
+        if tag == 'head':
+            self.in_head = True
+        if (tag == 'title' and self.in_head) or tag == 'h1':
+            self.active_text, self.text_parts = tag, []
+        if tag == 'meta' and self.in_head and (a.get('name') or '').lower() == 'description':
+            self.descriptions.append(' '.join((a.get('content') or '').split()))
+        if tag == 'script' and (a.get('type') or '').strip().lower() == 'application/ld+json':
+            self.json_parts = []
         if 'id' in a:
             self.ids.add(a['id'])
         if tag == 'link' and 'canonical' in a.get('rel','').lower().split():
@@ -47,6 +63,26 @@ class Page(HTMLParser):
             self.links.append(urlsplit(urljoin(base + self.path, a['href'])))
         for key in ('href','src','content'):
             check('.github.io/okaygrup' not in (a.get(key) or '').lower(), 'legacy ' + self.path)
+
+    def handle_data(self, data):
+        if self.active_text:
+            self.text_parts.append(data)
+        if self.json_parts is not None:
+            self.json_parts.append(data)
+
+    def handle_endtag(self, tag):
+        if tag == 'head':
+            self.in_head = False
+        if tag == self.active_text:
+            value = ' '.join(''.join(self.text_parts).split())
+            (self.titles if tag == 'title' else self.h1s).append(value)
+            self.active_text, self.text_parts = None, []
+        if tag == 'script' and self.json_parts is not None:
+            try:
+                json.loads(''.join(self.json_parts))
+            except ValueError as exc:
+                check(False, 'invalid JSON-LD ' + self.path + ': ' + str(exc))
+            self.json_parts = None
 
 check(Path('CNAME').read_text().strip() == 'ozaysistem.com', 'CNAME')
 robots = RobotFileParser()
@@ -63,6 +99,16 @@ for node in ET.fromstring(read('sitemap.xml')).findall('{*}url'):
     pages[path] = Page(path)
 expected = {f.name for f in Path('.').glob('*.html')} - {'404.html','index.html'} | {''}
 check(expected == pages.keys() and len(pages) >= 31, 'sitemap ' + str(expected ^ pages.keys()))
+for label, field in [('title', 'titles'), ('description', 'descriptions')]:
+    seen_metadata = {}
+    for path, page in pages.items():
+        for value in getattr(page, field):
+            key = value.casefold()
+            if key in seen_metadata:
+                check(False, 'duplicate ' + label + ': ' + (seen_metadata[key] or '/') + ' and ' + (path or '/'))
+            else:
+                seen_metadata[key] = path
+print('Metadata checked:', len(pages), 'pages (title, description, H1, JSON-LD syntax)')
 edges = {p:set() for p in pages}
 for p, page in pages.items():
     for link in page.links:
