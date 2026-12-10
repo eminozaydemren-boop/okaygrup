@@ -1,0 +1,66 @@
+name: Mobile Lighthouse
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 3'
+permissions:
+  contents: read
+jobs:
+  lighthouse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Install Lighthouse
+        run: npm install --global lighthouse@13
+      - name: Run mobile tests for all sitemap URLs
+        shell: bash
+        run: |
+          set -uo pipefail
+          mkdir -p lighthouse-results
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+          text = Path("sitemap.xml").read_text()
+          Path("/tmp/urls.txt").write_text("\n".join(re.findall(r"<loc>(.*?)</loc>", text)) + "\n")
+          PY
+          failed=0
+          while IFS= read -r url; do
+            slug=$(printf '%s' "$url" | sed 's#https://ozaysistem.com/##; s#[^A-Za-z0-9._-]#_#g')
+            [ -n "$slug" ] || slug=index
+            if ! lighthouse "$url" --quiet --only-categories=performance --form-factor=mobile --screenEmulation.mobile=true --throttling-method=simulate --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="lighthouse-results/$slug.json"; then
+              echo "$url" >> lighthouse-results/failed.txt
+              failed=$((failed + 1))
+            fi
+          done < /tmp/urls.txt
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+          rows = []
+          for path in sorted(Path("lighthouse-results").glob("*.json")):
+              try:
+                  d = json.loads(path.read_text())
+                  a = d["audits"]
+                  score = d["categories"]["performance"]["score"]
+                  rows.append((path.stem, round(score * 100), round(a["largest-contentful-paint"]["numericValue"]), round(a["cumulative-layout-shift"]["numericValue"], 3), round(a["total-blocking-time"]["numericValue"])))
+              except Exception:
+                  pass
+          out = ["| URL | Performance | LCP ms | CLS | TBT ms |", "|---|---:|---:|---:|---:|"]
+          out += [f"| {u} | {p} | {l} | {c} | {t} |" for u,p,l,c,t in rows]
+          Path("lighthouse-results/summary.md").write_text("\n".join(out) + "\n")
+          Path("/tmp/lighthouse-count").write_text(str(len(rows)))
+          PY
+          cat lighthouse-results/summary.md >> "$GITHUB_STEP_SUMMARY"
+          test "$failed" -eq 0
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mobile-lighthouse-results
+          path: lighthouse-results
