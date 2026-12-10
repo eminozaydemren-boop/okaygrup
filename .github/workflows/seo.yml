@@ -7,7 +7,7 @@ on:
     - cron: '23 5 * * 2'
   workflow_dispatch:
 permissions:
-  contents: read
+  contents: write
 jobs:
   audit:
     if: github.event.repository.private == false
@@ -16,7 +16,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          persist-credentials: false
+          fetch-depth: 0
+      - name: Update sitemap dates for changed pages
+        if: github.event_name == 'push'
+        run: python3 .github/update_sitemap.py
+      - name: Commit sitemap date changes
+        if: github.event_name == 'push'
+        run: |
+          if git diff --quiet -- sitemap.xml; then exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add sitemap.xml
+          git commit -m "Update sitemap lastmod for changed pages"
+          git push
       - run: python3 .github/seo.py
       - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: python3 .github/seo.py --live
