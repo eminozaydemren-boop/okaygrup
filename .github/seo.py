@@ -1,10 +1,11 @@
 """Run from repository root with Python 3.11+. Optional --live checks deployed copies."""
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from pathlib import Path
 from html.parser import HTMLParser
 from urllib.parse import urljoin, urlsplit, unquote
 from urllib.robotparser import RobotFileParser
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from xml.etree import ElementTree as ET
 import sys
 
@@ -17,11 +18,13 @@ def check(ok, message):
 
 def read(path):
     if live:
-        with urlopen(base + path, timeout=25) as res:
+        with urlopen(Request(base + path, headers={'Cache-Control': 'no-cache', 'Pragma': 'no-cache'}), timeout=15) as res:
             check(res.status == 200 and res.geturl() == base + path, 'HTTP ' + path)
             check('noindex' not in str(res.headers.get_all('X-Robots-Tag')).lower(), 'header ' + path)
-            return res.read().decode()
-    return Path(path or 'index.html').read_text()
+            data = res.read()
+            check(data == Path(path or 'index.html').read_bytes(), 'published content mismatch ' + (path or '/'))
+            return data.decode('utf-8')
+    return Path(path or 'index.html').read_text(encoding='utf-8')
 
 class Page(HTMLParser):
     def __init__(self, path):
@@ -55,7 +58,7 @@ for node in ET.fromstring(read('sitemap.xml')).findall('{*}url'):
     path = url.removeprefix(base)
     if not url.startswith(base) or '/' in path or path in pages:
         raise ValueError('Invalid or duplicate URL ' + url)
-    check(date.fromisoformat(node.findtext('{*}lastmod')) <= date.today(), 'date ' + path)
+    check(date.fromisoformat(node.findtext('{*}lastmod')) <= datetime.now(ZoneInfo('Europe/Istanbul')).date(), 'date ' + path)
     check(robots.can_fetch('Googlebot', url), 'blocked ' + path)
     pages[path] = Page(path)
 expected = {f.name for f in Path('.').glob('*.html')} - {'404.html','index.html'} | {''}
