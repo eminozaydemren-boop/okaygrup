@@ -118,11 +118,11 @@
     box.hidden = consent !== 'unset';
   }
 
-  // Kişisel veri içermeyen yalnızca iletişim bağlantılarındaki tıklama niyeti.
-  // Belge geneli click dinleyicisi yerine hedefli dinleyiciler TBT'yi azaltır.
-  function handleContactClick(event) {
+  // Kişisel veri içermeyen yalnızca tıklama niyeti etkinlikleri.
+  document.addEventListener('click', function (event) {
     if (consent !== 'granted') return;
-    var link = event.currentTarget;
+    var link = event.target && event.target.closest ? event.target.closest('a[href]') : null;
+    if (!link) return;
     var href = link.getAttribute('href') || '';
     var isPhone = /^tel:/i.test(href);
     var isWhatsApp = /^https:\/\/wa\.me\/905384843479(?:[/?#]|$)/i.test(href);
@@ -145,20 +145,9 @@
     };
     var sent = window.ozayTrack(eventName, {}, resumeNavigation);
     if (!sent) resumeNavigation();
-  }
-
-  function bindContactLinks() {
-    var links = document.querySelectorAll('a[href^="tel:"],a[href^="https://wa.me/905384843479"]');
-    for (var i = 0; i < links.length; i += 1) links[i].addEventListener('click', handleContactClick, true);
-  }
+  }, true);
 
   if (consent === 'granted') loadAnalytics();
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () {
-    buildPreferences();
-    bindContactLinks();
-  });
-  else {
-    buildPreferences();
-    bindContactLinks();
-  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', buildPreferences);
+  else buildPreferences();
 }());
