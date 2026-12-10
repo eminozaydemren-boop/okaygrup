@@ -1,0 +1,22 @@
+name: SEO
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: '23 5 * * 2'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  audit:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 .github/seo.py
+      - if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: python3 .github/seo.py --live
