@@ -1,0 +1,107 @@
+name: Homepage mobile measurement
+on:
+  push:
+    branches: [audit/home-mobile-20261214]
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Check source and deployed baseline
+        run: |
+          python3 .github/test_update_sitemap.py
+          python3 .github/seo.py
+          python3 - <<'PY'
+          from pathlib import Path
+          from urllib.request import urlopen
+          for path in ['','robots.txt','sitemap.xml','yenifoca-kamera-alarm-sistemleri.html','assets/ozay-analytics.js']:
+              with urlopen('https://ozaysistem.com/'+path,timeout=20) as r:
+                  assert r.status == 200 and r.read() == Path(path or 'index.html').read_bytes(),path or '/'
+                  print('LIVE 200 identical', path or '/')
+          PY
+      - name: Install measurement tools
+        run: npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/perf" lighthouse@13.8.0 playwright-core@1.56.1
+      - name: Compare live and three local mobile variants
+        run: |
+          set -euo pipefail
+          export NODE_PATH="$RUNNER_TEMP/perf/node_modules"
+          mkdir -p /tmp/results
+          python3 -m http.server 8181 --bind 127.0.0.1 >/tmp/http.log 2>&1 &
+          trap 'kill $!' EXIT
+          node <<'JS'
+          const {chromium}=require('playwright-core');
+          (async()=>{
+           const browser=await chromium.launch({channel:'chrome',args:['--no-sandbox']})
+           for (const width of [390,412,1366]){
+            const page=await browser.newPage({viewport:{width,height:823}})
+            await page.goto('http://127.0.0.1:8181/')
+            console.log('HEIGHT',width,await page.evaluate(()=>[...document.querySelectorAll('main>section')].map(s=>[s.id||s.className, s.clientHeight-parseFloat(getComputedStyle(s).paddingTop)-parseFloat(getComputedStyle(s).paddingBottom)])))
+            await page.close()
+           }
+           await browser.close()
+          })().catch(e=>{console.error(e);process.exit(1)})
+          JS
+          python3 - <<'PY'
+          from pathlib import Path
+          import hashlib
+          original=Path('index.html').read_text()
+          lazy=original
+          lazy=lazy.replace(".project:before{",".project>img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}.project:before{z-index:1;")
+          lazy=lazy.replace(".project div{position:relative}",".project div{position:relative;z-index:2}")
+          lazy=lazy.replace("<div class=\"project\" style=\"background-image:url('/images/projeler/yeni-foca-otel-guvenlik-kamerasi.webp')\">","<div class=\"project\"><img src=\"/images/projeler/yeni-foca-otel-guvenlik-kamerasi.webp\" alt=\"\" loading=\"lazy\" decoding=\"async\"/>")
+          lazy=lazy.replace("<div class=\"project\" style=\"background-image:url('/images/projeler/eski-foca-peyzaj-ve-otomatik-sulama.webp')\">","<div class=\"project\"><img src=\"/images/projeler/eski-foca-peyzaj-ve-otomatik-sulama.webp\" alt=\"\" loading=\"lazy\" decoding=\"async\"/>")
+          Path('deferred.html').write_text(lazy)
+          Path('deferred-css.html').write_text(lazy.replace('</style>',"""
+          @media screen and (max-width:760px){main>section:is(#hizmetler,#projeler,#hakkimizda,.numbers,.scale,#yorumlar,.site-faq,#teklif-formu,#iletisim,.local,.ozay-proof){content-visibility:auto;contain-intrinsic-block-size:auto 740px}main>#hizmetler{contain-intrinsic-block-size:auto 1840px}main>#projeler{contain-intrinsic-block-size:auto 1120px}}
+          """ + '</style>'))
+          for path in ['index.html','deferred.html','deferred-css.html']:
+           print(path,hashlib.sha256(Path(path).read_bytes()).hexdigest())
+          PY
+          run_lh() {
+            "$RUNNER_TEMP/perf/node_modules/.bin/lighthouse" "$2" --quiet --only-categories=performance --form-factor=mobile --screenEmulation.mobile=true --throttling-method=simulate --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="/tmp/results/$1.json" --save-assets
+            python3 - "$1" <<'PY'
+          import json,sys,glob,collections
+          name=sys.argv[1]
+          d=json.load(open('/tmp/results/'+name+'.json'))
+          a=d['audits']
+          print('PERF',name,round(d['categories']['performance']['score']*100),*[round(a[k]['numericValue'],3) for k in ['largest-contentful-paint','total-blocking-time','cumulative-layout-shift','total-byte-weight']])
+          print('CPU',name,[(x['group'],round(x['duration'])) for x in a['mainthread-work-breakdown']['details']['items']])
+          for trace in glob.glob('/tmp/results/'+name+'-*.trace.json'):
+           data=json.load(open(trace))['traceEvents']
+           m=collections.Counter((e['pid'],e['tid']) for e in data if e['name']=='Layout').most_common(1)[0][0]
+           events=[e for e in data if (e['pid'],e['tid'])==m and e.get('dur',0)>0]
+           for e in sorted([e for e in events if e['name']=='RunTask'],key=lambda e:-e['dur'])[:4]:
+            sub=collections.Counter()
+            for v in events:
+             if e['ts']<=v['ts']<e['ts']+e['dur'] and v['name']!='RunTask':
+              sub[v['name']]+=v['dur']
+            print('TRACE',name,round(e['dur']/1000),[(k,round(v/1000,1)) for k,v in sub.most_common(6)])
+          PY
+          }
+          run_lh live1 https://ozaysistem.com/
+          run_lh camera https://ozaysistem.com/yenifoca-kamera-alarm-sistemleri.html
+          for code in a1 b1 c1 c2 a2 b2 b3 c3 a3; do
+            case "$code" in
+              a*) path="" ;;
+              b*) path="deferred.html" ;;
+              c*) path="deferred-css.html" ;;
+            esac
+            run_lh "$code" "http://127.0.0.1:8181/$path"
+          done
+          run_lh live2 https://ozaysistem.com/
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: focussed-mobile
+          path: /tmp/results/*.json
+          retention-days: 2
