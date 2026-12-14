@@ -13,13 +13,12 @@ jobs:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
+          ref: 1c2552ea7eeee09e17d8a0c250ecef0cab95a127
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Check source and deployed baseline
+      - name: Verify published release bytes
         run: |
-          python3 .github/test_update_sitemap.py
-          python3 .github/seo.py
           python3 - <<'PY'
           from pathlib import Path
           from urllib.request import urlopen
@@ -29,104 +28,44 @@ jobs:
                   print('LIVE 200 identical', path or '/')
           PY
       - name: Install measurement tools
-        run: npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/perf" lighthouse@13.8.0 playwright-core@1.56.1 pngjs@7.0.0
-      - name: Checkout exact release candidate
-        uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-          ref: 91ba9ea9b2c5d51c1edf0c4f599c2acea3ea7706
-          path: candidate
-      - name: Check staged HTTP, SEO, visual and interaction parity
+        run: npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/perf" lighthouse@13.8.0
+      - name: Measure published homepage and camera control
         run: |
           set -euo pipefail
-          export NODE_PATH="$RUNNER_TEMP/perf/node_modules"
-          python3 -m http.server 8182 --bind 127.0.0.1 >/tmp/base-http.log 2>&1 &
-          basepid=$!
-          cd candidate
-          python3 .github/seo.py
-          sha256sum index.html sitemap.xml
-          sha256sum -c <<'HASH'
-          9a52514487ae181916109f8904f3cd7123f6ae09cf0990dbdf5cadb2fb5bbbb8  index.html
-          05b42715e0dbff62ccdf124b54312240dc6441fef1b77f0223ca8f8319b25d63  sitemap.xml
-          HASH
-          python3 -m http.server 8181 --bind 127.0.0.1 >/tmp/test-http.log 2>&1 &
-          testpid=$!
-          trap 'kill "$basepid" "$testpid"' EXIT
-          node <<'JS'
-          const {chromium}=require('playwright-core'),assert=require('node:assert/strict'),crypto=require('node:crypto');
-          (async()=>{
-           const browser=await chromium.launch({channel:'chrome',args:['--no-sandbox']})
-           for(const width of [360,390,412,768,1366]){
-            const page=await browser.newPage({viewport:{width,height:823},reducedMotion:'reduce'})
-            const errors=[];page.on('pageerror',e=>errors.push(e.message))
-            let requests=[]
-            await page.route('**/*',r=>/^http:\/\/127\.0\.0\.1:818[12]\//.test(r.request().url())?r.continue():r.abort())
-            page.on('request',r=>requests.push(r.url()))
-            async function inspect(port){
-             requests=[]
-             const res=await page.goto('http://127.0.0.1:'+port+'/')
-             assert.equal(res.status(),200)
-             await page.waitForSelector('#ozay-analytics-dialog')
-             const initial=requests.filter(s=>/otel-guvenlik|eski-foca-peyzaj/.test(s)).length
-             await page.locator('#ozay-analytics-dialog .reject').click()
-             assert.equal(await page.locator('link[rel=canonical]').getAttribute('href'),'https://ozaysistem.com/')
-             assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width)
-             const links=await page.evaluate(()=>Array.from(document.links,l=>l.getAttribute('href')))
-             assert.equal(links.filter(x=>x.startsWith('tel:')).length,4)
-             const text=await page.locator('main').textContent()
-             const toggle=page.locator('.site-menu-toggle')
-             if(await toggle.isVisible()){
-              await toggle.click()
-              await page.locator('#mobile-navigation a[href="/#iletisim"]').click()
-             }else await page.locator('.site-header a[href="/#iletisim"]:visible').first().click()
-             await page.waitForFunction(()=>{let y=document.querySelector('#iletisim').getBoundingClientRect().top;return y>=0&&y<180},null,{timeout:4000})
-             await page.locator('#projectForm').scrollIntoViewIfNeeded()
-             assert.equal(await page.locator('form').count(),2)
-             await page.locator('details summary').first().click()
-             assert.equal(await page.locator('details[open]').count(),1)
-             const cards=page.locator('.projects .project')
-             const sizes=[],photos=[]
-             for (let i=0;i<3;i++){
-              const card=cards.nth(i)
-              await card.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
-              await card.evaluate(el=>Promise.all([...el.querySelectorAll('img')].map(im=>im.decode())))
-              await card.evaluate(async el=>{
-                const url=getComputedStyle(el).backgroundImage.split('"')[1]
-                if(url){const img=new Image();img.src=url;await img.decode()}
-              })
-              const box=await card.boundingBox()
-              sizes.push([box.width,box.height])
-              photos.push(require('pngjs').PNG.sync.read(await card.screenshot()))
-             }
-             assert(!requests.some(s=>/google-analytics|googletagmanager/.test(s)))
-             await page.evaluate(()=>localStorage.clear())
-             return {initial,links,text,sizes,photos}
-            }
-            const a=await inspect(8182),b=await inspect(8181)
-            const delta=a.photos.map((im,i)=>{
-              const sec=b.photos[i]
-              assert.equal(im.data.length,sec.data.length)
-              let diff=0
-              for(let k=0;k<im.data.length;k+=4) if([0,1,2].some(c=>Math.abs(im.data[k+c]-sec.data[k+c])>25))diff++
-              return +(diff*100/(im.width*im.height)).toFixed(3)
-            })
-            console.log('VISUAL',width,'early image requests',a.initial,b.initial,'changed pixels pct',delta)
-            assert(delta.every(x=>x<1))
-            assert.deepEqual(a.sizes,b.sizes)
-            assert.deepEqual(a.links,b.links)
-            assert.equal(a.text,b.text)
-            assert.deepEqual(errors,[])
-            if(width<=412)assert.equal(b.initial,0)
-            await page.close()
-           }
-           await browser.close()
-          })().catch(e=>{console.error(e);process.exit(1)})
-          JS
+          mkdir -p /tmp/results
+          run_lh() {
+            "$RUNNER_TEMP/perf/node_modules/.bin/lighthouse" "$2" --quiet --only-categories=performance --form-factor=mobile --screenEmulation.mobile=true --throttling-method=simulate --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="/tmp/results/$1.json" --save-assets
+            python3 - "$1" <<'PY'
+          import json,sys,glob,collections
+          name=sys.argv[1]
+          d=json.load(open('/tmp/results/'+name+'.json'))
+          a=d['audits']
+          print('PERF',name,round(d['categories']['performance']['score']*100),*[round(a[k]['numericValue'],3) for k in ['largest-contentful-paint','total-blocking-time','cumulative-layout-shift','total-byte-weight']])
+          print('CPU',name,[(x['group'],round(x['duration'])) for x in a['mainthread-work-breakdown']['details']['items']])
+          for trace in glob.glob('/tmp/results/'+name+'-*.trace.json'):
+           data=json.load(open(trace))['traceEvents']
+           m=collections.Counter((e['pid'],e['tid']) for e in data if e['name']=='Layout').most_common(1)[0][0]
+           events=[e for e in data if (e['pid'],e['tid'])==m and e.get('dur',0)>0]
+           for e in sorted([e for e in events if e['name']=='RunTask'],key=lambda e:-e['dur'])[:4]:
+            sub=collections.Counter()
+            for v in events:
+             if e['ts']<=v['ts']<e['ts']+e['dur'] and v['name']!='RunTask':
+              sub[v['name']]+=v['dur']
+            print('TRACE',name,round(e['dur']/1000),[(k,round(v/1000,1)) for k,v in sub.most_common(6)])
+          PY
+          }
+          run_lh live1 https://ozaysistem.com/
+          run_lh camera https://ozaysistem.com/yenifoca-kamera-alarm-sistemleri.html
+
+          run_lh live2 https://ozaysistem.com/
+          run_lh live3 https://ozaysistem.com/
           python3 - <<'PY'
-          from pathlib import Path
-          import urllib.request
-          for path in ['','robots.txt','sitemap.xml','yenifoca-kamera-alarm-sistemleri.html','assets/ozay-analytics.js']:
-           with urllib.request.urlopen('http://127.0.0.1:8181/'+path) as r:
-            assert r.status==200 and r.read()==Path(path or 'index.html').read_bytes()
-            print('STAGE 200 identical',path or '/')
+          import json,statistics
+          for key in ['live1','live2','live3']:
+           d=json.load(open('/tmp/results/'+key+'.json'))
+           net=d['audits']['network-requests']['details']['items']
+           early=[r['url'] for r in net if 'otel-guvenlik-kamerasi.webp' in r['url'] or 'eski-foca-peyzaj-ve-otomatik-sulama.webp' in r['url']]
+           print('EARLY',key,early)
+           assert not early
+           print('LCP_ELEMENT',d['audits']['lcp-breakdown-insight']['details']['items'][-1].get('selector'))
           PY
