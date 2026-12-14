@@ -34,7 +34,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           persist-credentials: false
-          ref: 737661451fd41c9af5d1bafcd7cacd36354efe45
+          ref: 773c7c2a1864546a6fb4697f0694f0cd493c50d6
           path: candidate
       - name: Check staged HTTP, SEO, visual and interaction parity
         run: |
@@ -43,6 +43,11 @@ jobs:
           python3 -m http.server 8182 --bind 127.0.0.1 >/tmp/base-http.log 2>&1 &
           basepid=$!
           cd candidate
+          python3 - <<'PY'
+          from pathlib import Path
+          page=Path('index.html')
+          page.write_text(page.read_text().replace('</style>',"\n/* Defer offscreen project backgrounds. Reserve the existing card rows and 18px gaps. */\n@supports (content-visibility:auto) and (contain-intrinsic-block-size:auto 350px){\n  @media screen{\n    .projects{content-visibility:auto;contain-intrinsic-block-size:auto 350px}\n  }\n  @media screen and (max-width:950px){.projects{contain-intrinsic-block-size:auto 718px}}\n  @media screen and (max-width:600px){.projects{contain-intrinsic-block-size:auto 906px}}\n}\n"+'</style>'))
+          PY
           python3 .github/seo.py
           sha256sum index.html sitemap.xml
           python3 -m http.server 8181 --bind 127.0.0.1 >/tmp/test-http.log 2>&1 &
@@ -86,6 +91,10 @@ jobs:
               const card=cards.nth(i)
               await card.evaluate(el=>el.scrollIntoView({block:'center',behavior:'instant'}))
               await card.evaluate(el=>Promise.all([...el.querySelectorAll('img')].map(im=>im.decode())))
+              await card.evaluate(async el=>{
+                const url=getComputedStyle(el).backgroundImage.split('"')[1]
+                if(url){const img=new Image();img.src=url;await img.decode()}
+              })
               const box=await card.boundingBox()
               sizes.push([box.width,box.height])
               photos.push(require('pngjs').PNG.sync.read(await card.screenshot()))
@@ -122,3 +131,34 @@ jobs:
             assert r.status==200 and r.read()==Path(path or 'index.html').read_bytes()
             print('STAGE 200 identical',path or '/')
           PY
+
+          mkdir -p /tmp/results
+          run_lh() {
+            "$RUNNER_TEMP/perf/node_modules/.bin/lighthouse" "$2" --quiet --only-categories=performance --form-factor=mobile --screenEmulation.mobile=true --throttling-method=simulate --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="/tmp/results/$1.json" --save-assets
+            python3 - "$1" <<'PY'
+          import json,sys,glob,collections
+          name=sys.argv[1]
+          d=json.load(open('/tmp/results/'+name+'.json'))
+          a=d['audits']
+          print('PERF',name,round(d['categories']['performance']['score']*100),*[round(a[k]['numericValue'],3) for k in ['largest-contentful-paint','total-blocking-time','cumulative-layout-shift','total-byte-weight']])
+          print('CPU',name,[(x['group'],round(x['duration'])) for x in a['mainthread-work-breakdown']['details']['items']])
+          for trace in glob.glob('/tmp/results/'+name+'-*.trace.json'):
+           data=json.load(open(trace))['traceEvents']
+           m=collections.Counter((e['pid'],e['tid']) for e in data if e['name']=='Layout').most_common(1)[0][0]
+           events=[e for e in data if (e['pid'],e['tid'])==m and e.get('dur',0)>0]
+           for e in sorted([e for e in events if e['name']=='RunTask'],key=lambda e:-e['dur'])[:4]:
+            sub=collections.Counter()
+            for v in events:
+             if e['ts']<=v['ts']<e['ts']+e['dur'] and v['name']!='RunTask':
+              sub[v['name']]+=v['dur']
+            print('TRACE',name,round(e['dur']/1000),[(k,round(v/1000,1)) for k,v in sub.most_common(6)])
+          PY
+          }
+
+          for code in a1 d1 d2 a2 a3 d3; do
+            case "$code" in
+              a*) port=8182 ;;
+              d*) port=8181 ;;
+            esac
+            run_lh "$code" "http://127.0.0.1:$port/"
+          done
