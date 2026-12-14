@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        variant: [base, trial]
+        first: [camera, home]
         sample: [1, 2]
     runs-on: ubuntu-latest
     timeout-minutes: 12
@@ -22,22 +22,21 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
-      - name: Measure cold browser run followed by the same page again
+      - name: Compare live homepage and camera control in both orders using fresh browser profiles
         env:
-          VARIANT: ${{ matrix.variant }}
+          FIRST: ${{ matrix.first }}
         run: |
           set -euo pipefail
           npm install --no-fund --no-audit --prefix "$RUNNER_TEMP/perf" lighthouse@13.8.0
+          mkdir -p /tmp/results
           python3 - <<'PY'
           from pathlib import Path
-          import os
-          f=Path('index.html')
-          if os.environ['VARIANT']=='trial':
-           f.write_text(f.read_text().replace('</style>',"\n/* Reserve the approximate mobile section heights until they approach the viewport. */\n@supports (content-visibility:auto) and (contain-intrinsic-block-size:auto 1px){\n  @media screen and (max-width:480px){\n    main>section:not(.oz-lead){content-visibility:auto;contain-intrinsic-block-size:auto var(--section-size,780px)}\n    #hizmetler{--section-size:1900px}\n    #projeler,#hakkimizda,.scale,#yorumlar{--section-size:1160px}\n    .numbers,#iletisim{--section-size:670px}\n    .site-faq{--section-size:510px}\n    .local{--section-size:1060px}\n    .ozay-proof{--section-size:1370px}\n  }\n}\n"+'</style>'))
+          from urllib.request import urlopen
+          for path in ['', 'yenifoca-kamera-alarm-sistemleri.html']:
+           with urlopen('https://ozaysistem.com/'+path,timeout=20) as r:
+            assert r.status == 200 and r.read() == Path(path or 'index.html').read_bytes(),path or '/'
+            print('LIVE 200 identical',path or '/')
           PY
-          mkdir -p /tmp/results
-          python3 -m http.server 8181 --bind 127.0.0.1 >/tmp/http.log 2>&1 &
-          trap 'kill $!' EXIT
           run_lh() {
             "$RUNNER_TEMP/perf/node_modules/.bin/lighthouse" "$2" --quiet --only-categories=performance --form-factor=mobile --screenEmulation.mobile=true --throttling-method=simulate --chrome-flags="--headless --no-sandbox --disable-dev-shm-usage" --output=json --output-path="/tmp/results/$1.json" --save-assets
             python3 - "$1" <<'PY'
@@ -60,5 +59,12 @@ jobs:
           PY
           }
 
-          run_lh cold http://127.0.0.1:8181/
-          run_lh repeat http://127.0.0.1:8181/
+          if [ "$FIRST" = camera ]; then
+           run_lh camera1 https://ozaysistem.com/yenifoca-kamera-alarm-sistemleri.html
+           run_lh home2 https://ozaysistem.com/
+           run_lh camera3 https://ozaysistem.com/yenifoca-kamera-alarm-sistemleri.html
+          else
+           run_lh home1 https://ozaysistem.com/
+           run_lh camera2 https://ozaysistem.com/yenifoca-kamera-alarm-sistemleri.html
+           run_lh home3 https://ozaysistem.com/
+          fi
