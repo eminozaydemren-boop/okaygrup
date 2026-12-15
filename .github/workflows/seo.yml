@@ -22,6 +22,8 @@ jobs:
           fetch-depth: 0
       - name: Test sitemap update logic
         run: python3 .github/test_update_sitemap.py
+      - name: Test quick quote tracking and navigation
+        run: node .github/test_lead_quote.js
       - name: Update sitemap dates for changed pages
         if: github.event_name == 'push'
         env:

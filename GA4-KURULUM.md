@@ -1,48 +1,40 @@
 # ÖZAY GRUP – Google Analytics 4
 
-## Etkinleştirme (13 Kasım 2026)
+## Doğrulanan yapılandırma — 15 Aralık 2026
 
-- Google hesabında yeni **ÖZAY GRUP – ozaysistem.com** GA4 mülkü oluşturuldu.
-- GA4 mülkü: `properties/564250983`.
+- Mülk: **ÖZAY GRUP – ozaysistem.com**, `properties/564250983`.
 - Web akışı: `16333593970`, **ÖZAY GRUP – Web Sitesi**.
 - Ölçüm kimliği: `G-5L8KVF5JXF`.
-- OpenSEO projesi (`7434cbc9-0554-4b9b-83fb-d7f73dd3391d`) doğru yeni mülke bağlandı.
-- Eski `www.avotekno.com` GA4 mülküne dokunulmadı.
-- `assets/ozay-analytics.js` yeni mülkün kimliğini kullanıyor; etiket yalnızca kullanıcı analitik çerezlerine açık rıza verdiğinde yüklenir.
-- Analitik izin seçiminden önce Google Analytics betiği yüklenmez.
+- Varsayılan akış adresi: `https://ozaysistem.com` (Admin API ile doğrulandı; eski HTTP düzeltme notu kapandı).
+- OpenSEO projesi `7434cbc9-0554-4b9b-83fb-d7f73dd3391d` bu mülke bağlıdır.
+- Admin API: bir web akışı, altı kilit olay ve sıfır yapılandırma tanılama sorunu. Bu durum gerçek olay alımını tek başına kanıtlamaz.
 
-## Önemli yönetim ayrıntısı
+## Olaylar ve anlamları
 
-Yeni GA4 web akışının Google tarafındaki varsayılan URL'si şu anda `http://ozaysistem.com` görünüyor. Canlı site `https://ozaysistem.com/` olduğundan **Google Analytics → Yönetici → Veri akışları → ÖZAY GRUP – Web Sitesi** altında URL'yi `https://ozaysistem.com` olarak güncelleyin. Bu akışın ölçüm kimliğini değiştirmez. Site kodu HTTPS kullanır.
-
-## Ölçülen etkinlikler
-
-| Olay | Anlamı | Hassas veri |
+| Olay | Kullanıcı etkileşimi | Kilit olay |
 | --- | --- | --- |
-| `whatsapp_quote_opened` | Kullanıcı teklif formunda WhatsApp mesajını açmayı denedi | İsim, telefon, adres, serbest metin gönderilmez |
-| `whatsapp_link_clicked` | Kullanıcı WhatsApp bağlantısını tıkladı | Mesaj metni gönderilmez |
-| `phone_link_clicked` | Kullanıcı telefon bağlantısını tıkladı | Telefon görüşmesi kaydedilmez |
+| `whatsapp_quote_opened` | Hızlı/detaylı form veya hesaplayıcıyla WhatsApp teklif mesajını açma girişimi | Evet |
+| `whatsapp_link_clicked` | Doğrudan WhatsApp bağlantısına tıklama | Evet |
+| `phone_link_clicked` | Telefon bağlantısına tıklama | Evet |
 
-Olaylar yalnızca açık analitik rızası alındıktan sonra iletilir. Bu olaylar mesajın gerçekten gönderildiğini veya telefonun bağlandığını **garanti etmez**. Gerçek müşteri dönüşümü ayrıca WhatsApp/arama kayıtlarıyla doğrulanmalıdır.
+Teklif olayı 15 Aralık 2026'da **ONCE_PER_EVENT** yöntemiyle kilit olay olarak tanımlandı. Varsayılan parasal değer atanmadı. Diğer mevcut kilit olay tanımları korunuyor.
 
-## Doğrulama
+Bu olaylar gerçek mesaj gönderimi, bağlanan görüşme, tekil müşteri veya satış garantisi değildir. Aynı kişi birden fazla etkileşim gerçekleştirebilir.
 
-1. Siteyi yeni gizli sekmede açın ve analitik izin afişinde **Kabul et** seçeneğini seçin.
-2. Google Analytics → Raporlar → Gerçek zamanlı raporunda aktif kullanıcının görünüp görünmediğini kontrol edin.
-3. Sayfada bir telefon ya da WhatsApp bağlantısına tıklayın; gerçek zamanlı etkinlik akışında `phone_link_clicked` veya `whatsapp_link_clicked` olayının oluşmasını denetleyin.
-4. Teklif formunda WhatsApp mesajı hazırlayarak `whatsapp_quote_opened` etkinliğini kontrol edin.
-5. Google Analytics Yönetici ekranında uygun `whatsapp_quote_opened` ve `phone_link_clicked` olaylarını **önemli etkinlik** olarak tanımlayın. Bu işlemler mevcut OpenSEO entegrasyonunda yazma yetkisi olmadığından buradan değiştirilemez.
-6. OpenSEO raporlarında yeni GA4 mülkü seçilmiş durumda. Ölçüm sonuçları zamanla görünecektir.
+## İzin ve veri kapsamı
 
-## Teknik doğrulamalar
+`assets/ozay-analytics.js` etiketi yalnızca açık analitik izninden sonra yükler. İzin verilmemesi veya reddedilmesi halinde GA4 olayı iletilmez; teklif ve iletişim işlevleri kullanılabilir kalır.
 
-- [x] Google Analytics yeni mülk ve web akışı oluşturuldu.
-- [x] OpenSEO yeni mülke bağlandı.
-- [x] Site koduna yalnızca yeni `G-` kimliği eklendi.
-- [x] İzin reddinde etiket yüklenmiyor.
-- [x] İzin kabulünde doğru `G-` ID ve yalnızca kişisel olmayan tıklama olayları hazır.
-- [ ] Kullanıcının gerçek tarayıcı etkileşimiyle GA4 gerçek zamanlı olay doğrulaması.
-- [ ] Google Analytics akışının varsayılan `http` URL'sini `https` yapma.
-- [ ] Kullanılacak önemli etkinliklerin Google yönetim ekranında işaretlenmesi.
+Teklifin isim, telefon, adres, bölge veya serbest mesaj metni GA4 olay yüküne eklenmez. Hızlı formda yalnızca hizmet türü ve form türü ölçülür. WhatsApp için hazırlanan mesajın içeriği GA4'e aktarılmaz.
 
-Bu dosya canlı performans değerleri veya müşteri satışları için kanıt değildir.
+Hızlı form, ölçüm kabul edilmişse callback ile WhatsApp'a geçer; callback gelmezse en geç 700 ms sonra geçiş yapar. Ölçüm yoksa, reddedilirse veya hata verirse geçiş bekletilmez. Yanıt beklenirken yinelenen gönderimler engellenir. `.github/test_lead_quote.js` olay/yönlendirme yarışını ve izin kaynaklı düşüş yollarını ağ erişimi olmadan kontrol eder.
+
+## Yayın sonrası gerçek tarayıcı doğrulaması
+
+1. Test ziyaretini `utm_source=ozay_qa&utm_medium=qa&utm_campaign=seo_validation_20261215` gibi açık bir QA kampanyasıyla ayırın.
+2. Analitik iznini kabul edin; normal kullanıcı etkileşimiyle tek geçerli teklif açılışı yapın.
+3. GA4 Gerçek Zamanlı ekranında `whatsapp_quote_opened` olayının ulaştığını, test zamanı ve QA kaynağıyla birlikte kontrol edin. Yönetimde kilit olay olarak bulunması ile veri alımını ayrı değerlendirin.
+4. WhatsApp'ta mesaj gönderilmesi bu teknik test için gerekmez. Telefon tıklamasını test etmek için gerçek arama başlatılması da gerekmez.
+5. Test olaylarını gerçek müşteri talebi veya organik trafik artışı olarak raporlamayın. Gecikmeli standart raporları ayrı değerlendirin.
+
+Hesap yönetimi ayarları için [SEO-GOOGLE-HESAP-AYARLARI.md](SEO-GOOGLE-HESAP-AYARLARI.md). Testin gözlenen sonuçları ilgili yayın raporunda tutulur.
