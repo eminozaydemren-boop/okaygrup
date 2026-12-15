@@ -24,6 +24,8 @@ jobs:
         run: python3 .github/test_update_sitemap.py
       - name: Test quick quote tracking and navigation
         run: node .github/test_lead_quote.js
+      - name: Test calculator results and quote navigation
+        run: node .github/test_calculator_handoff.js
       - name: Update sitemap dates for changed pages
         if: github.event_name == 'push'
         env:

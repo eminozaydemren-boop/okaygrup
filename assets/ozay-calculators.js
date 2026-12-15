@@ -64,21 +64,43 @@
     const kind=root.getAttribute('data-ozay-calc'), fn=calculators[kind];
     if(!fn)return;
     const fields=Array.from(root.querySelectorAll('[data-key]')), output=root.querySelector('[data-calc-result]'), run=root.querySelector('[data-calc-run]'), send=root.querySelector('[data-calc-send]');
-    let lines=null;
+    let lines=null, handoff=null;
+    const releaseHandoff=()=>{
+      if(!handoff)return;
+      if(handoff.timer!==null)window.clearTimeout(handoff.timer);
+      handoff=null;
+      send.disabled=!lines;
+    };
+    window.addEventListener('pageshow',event=>{if(event.persisted)releaseHandoff();});
+    document.addEventListener('visibilitychange',()=>{
+      if(!handoff||!handoff.started)return;
+      if(document.visibilityState==='hidden')handoff.hidden=true;
+      else if(document.visibilityState==='visible'&&handoff.hidden)releaseHandoff();
+    });
     run.disabled=false;
     const invalidate=()=>{lines=null;send.disabled=true;output.textContent='Hesaplamak için değerleri kontrol edip Ön hesap yap düğmesine basın.';};
     root.addEventListener('input',invalidate);root.addEventListener('change',invalidate);
     run.addEventListener('click',()=>{
       lines=null;send.disabled=true;
       const values={};for(const f of fields){if(!f.reportValidity()) {output.textContent='Lütfen işaretli alanı düzeltin.';return;}values[f.dataset.key]=f.value;}
-      try{lines=fn(values);output.textContent='';const ul=document.createElement('ul');for(const line of lines){const li=document.createElement('li');li.textContent=line;ul.appendChild(li);}output.appendChild(ul);send.disabled=false;}
+      try{lines=fn(values);output.textContent='';const ul=document.createElement('ul');for(const line of lines){const li=document.createElement('li');li.textContent=line;ul.appendChild(li);}output.appendChild(ul);send.disabled=!!handoff;}
       catch(e){output.textContent=e.message;}
     });
     send.addEventListener('click',()=>{
-      if(!lines)return;
+      if(!lines||handoff)return;
+      const request={started:false,hidden:false,timer:null};
+      handoff=request;
+      send.disabled=true;
       const msg=['Merhaba ÖZAY GRUP, aşağıdaki ön hesap için keşif ve teklif istiyorum.','Hizmet: '+services[kind],...lines,'Proje konumu: (mesajı göndermeden önce ekleyiniz)'].join('\n');
       const destination='https://wa.me/905384843479?text='+encodeURIComponent(msg);
-      let opened=false;const go=()=>{if(!opened){opened=true;window.location.assign(destination);}};
+      const go=()=>{
+        if(handoff!==request||request.started)return;
+        request.started=true;
+        if(request.timer!==null)window.clearTimeout(request.timer);
+        // Keep the lock until a real return, or allow retry if navigation fails.
+        try{window.location.assign(destination);}catch(error){releaseHandoff();}
+      };
+      request.timer=window.setTimeout(go,700);
       try{if(typeof window.ozayTrack!=='function'||!window.ozayTrack('whatsapp_quote_opened',{service:services[kind],form_type:'calculator'},go))go();}catch(e){go();}
     });
   });

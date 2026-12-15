@@ -14,9 +14,19 @@ function mount(options = {}) {
   let timerId = 0;
   let reports = 0;
   let prevented = 0;
+  let navigationAttempts = 0;
+  let throwsRemaining = 0;
   const timers = new Map();
   const events = [];
   const navigation = [];
+  const windowListeners = {};
+  const documentListeners = {};
+  function listen(listeners, type, handler) {
+    (listeners[type] ??= []).push(handler);
+  }
+  function emit(listeners, type, event = {}) {
+    for (const handler of listeners[type] || []) handler(event);
+  }
   const form = {
     elements: {
       service: { value: options.service ?? 'Kamera ve Alarm' },
@@ -32,13 +42,18 @@ function mount(options = {}) {
     }
   };
   const window = {
-    location: { assign(url) { navigation.push({ url, at: now }); } },
+    location: { assign(url) {
+      navigationAttempts += 1;
+      if (throwsRemaining > 0) { throwsRemaining -= 1; throw new Error('Navigation blocked'); }
+      navigation.push({ url, at: now });
+    } },
     setTimeout(callback, delay) {
       timerId += 1;
       timers.set(timerId, { callback, at: now + delay });
       return timerId;
     },
-    clearTimeout(id) { timers.delete(id); }
+    clearTimeout(id) { timers.delete(id); },
+    addEventListener(type, handler) { listen(windowListeners, type, handler); }
   };
   if (options.tracking !== 'missing') {
     window.ozayTrack = function (name, payload, callback) {
@@ -46,20 +61,24 @@ function mount(options = {}) {
       return typeof options.track === 'function' ? options.track(name, payload, callback) : true;
     };
   }
-  vm.runInNewContext(source, {
-    window,
-    document: {
-      querySelectorAll(selector) {
-        assert.equal(selector, 'form.oz-lead__form');
-        return [form];
-      }
+  const document = {
+    visibilityState: 'visible',
+    addEventListener(type, handler) { listen(documentListeners, type, handler); },
+    querySelectorAll(selector) {
+      assert.equal(selector, 'form.oz-lead__form');
+      return [form];
     }
-  });
+  };
+  vm.runInNewContext(source, { window, document });
   return {
     events,
     navigation,
     timers,
     submit() { submitHandler.call(form, { preventDefault() { prevented += 1; } }); },
+    pageshow(persisted = false) { emit(windowListeners, 'pageshow', { persisted }); },
+    visibility(state) { document.visibilityState = state; emit(documentListeners, 'visibilitychange'); },
+    focus() { emit(windowListeners, 'focus'); },
+    throwNextNavigation() { throwsRemaining += 1; },
     advance(ms) {
       const end = now + ms;
       while (true) {
@@ -73,7 +92,8 @@ function mount(options = {}) {
       now = end;
     },
     get reports() { return reports; },
-    get prevented() { return prevented; }
+    get prevented() { return prevented; },
+    get navigationAttempts() { return navigationAttempts; }
   };
 }
 
@@ -166,7 +186,7 @@ test('Returning after callback navigation allows a new submission', () => {
   page.submit();
   page.events[0].callback();
   assert.equal(page.navigation.length, 1);
-  // Reuse the same handler and form, as a Back/BFCache return would.
+  page.pageshow(true);
   page.submit();
   assert.equal(page.events.length, 2);
   assert.equal(page.navigation.length, 1);
@@ -180,10 +200,97 @@ test('Returning after fallback navigation allows a new submission', () => {
   page.submit();
   page.advance(700);
   assert.equal(page.navigation.length, 1);
+  page.pageshow(true);
   page.submit();
   assert.equal(page.events.length, 2);
   page.advance(700);
   assert.equal(page.navigation.length, 2);
+});
+
+test('Callback keeps the lock until a real page or app return', () => {
+  const page = mount();
+  page.submit();
+  page.events[0].callback();
+  page.submit();
+  page.advance(1000);
+  assert.equal(page.events.length, 1);
+  assert.equal(page.navigation.length, 1);
+});
+
+test('Initial pageshow and focus never unlock a pending or started handoff', () => {
+  const page = mount();
+  page.submit();
+  page.pageshow(false);
+  page.focus();
+  page.submit();
+  assert.equal(page.events.length, 1);
+  page.events[0].callback();
+  page.pageshow(false);
+  page.focus();
+  page.submit();
+  assert.equal(page.events.length, 1);
+  assert.equal(page.navigation.length, 1);
+});
+
+test('Native app hidden-to-visible return permits one new submission', () => {
+  const page = mount();
+  page.submit();
+  page.events[0].callback();
+  page.visibility('visible');
+  page.submit();
+  assert.equal(page.events.length, 1);
+  page.visibility('hidden');
+  page.visibility('visible');
+  page.submit();
+  assert.equal(page.events.length, 2);
+  page.events[0].callback();
+  assert.equal(page.navigation.length, 1);
+  page.events[1].callback();
+  assert.equal(page.navigation.length, 2);
+});
+
+test('Visibility changes before navigation do not count as an app return', () => {
+  const page = mount();
+  page.submit();
+  page.visibility('hidden');
+  page.visibility('visible');
+  page.submit();
+  assert.equal(page.events.length, 1);
+  page.events[0].callback();
+  page.visibility('visible');
+  page.submit();
+  assert.equal(page.events.length, 1);
+  assert.equal(page.navigation.length, 1);
+});
+
+test('Navigation exception permits retry and invalidates old callbacks', () => {
+  const page = mount();
+  page.throwNextNavigation();
+  page.submit();
+  page.events[0].callback();
+  assert.equal(page.navigationAttempts, 1);
+  assert.equal(page.navigation.length, 0);
+  page.events[0].callback();
+  page.advance(1000);
+  assert.equal(page.navigationAttempts, 1);
+  page.submit();
+  page.events[1].callback();
+  assert.equal(page.events.length, 2);
+  assert.equal(page.navigationAttempts, 2);
+  assert.equal(page.navigation.length, 1);
+});
+
+test('BFCache return cancels a request that had not navigated yet', () => {
+  const page = mount();
+  page.submit();
+  page.pageshow(true);
+  page.events[0].callback();
+  page.advance(1000);
+  assert.equal(page.navigation.length, 0);
+  assert.equal(page.timers.size, 0);
+  page.submit();
+  page.events[1].callback();
+  assert.equal(page.navigation.length, 1);
 });
 
 test('No callback still opens within 700 ms', () => {
